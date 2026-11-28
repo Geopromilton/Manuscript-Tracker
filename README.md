@@ -37,7 +37,7 @@ Then open http://localhost:8000.
 - The **shared copy** is `data/manuscripts.json` in the repository.
 - Edits you make in the browser are saved to that browser's local storage. They are private to that browser and device.
 - To make edits permanent and visible on every device:
-  1. Click **Export JSON** on the Inventory tab.
+  1. Click **Export JSON** in the sidebar.
   2. Replace `data/manuscripts.json` with the downloaded file.
   3. Commit and push. GitHub Pages redeploys within a minute or two.
 - **Reset to repo data** discards the local browser copy and reloads the repository file.
@@ -50,4 +50,4 @@ Statuses are listed in `js/app.js` (`STATUSES`). Add or rename values there if y
 
 ## Adding records from new mail
 
-The site does not read Gmail. Add records through the **+ Add manuscript** form, or edit `data/manuscripts.json` directly and commit it.
+The site does not read Gmail. Add records through the **New manuscript** button, or edit `data/manuscripts.json` directly and commit it.

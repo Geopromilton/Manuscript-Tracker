@@ -4,110 +4,187 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Manuscript Tracker</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>Manuscript Tracker</h1>
-      <p class="sub">Corresponding and co-author submissions, 28 May – 28 Nov 2026</p>
-    </div>
-    <nav>
-      <button class="tab active" data-tab="dashboard">Dashboard</button>
-      <button class="tab" data-tab="inventory">Inventory</button>
-    </nav>
-  </header>
+  <div class="app">
 
-  <main>
-    <section id="tab-dashboard" class="panel active">
-      <div class="kpis" id="kpis"></div>
-
-      <div class="grid2">
-        <div class="card">
-          <h2>By status</h2>
-          <div class="chartbox"><canvas id="chartStatus"></canvas></div>
-        </div>
-        <div class="card">
-          <h2>By role</h2>
-          <div class="chartbox"><canvas id="chartRole"></canvas></div>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="logo">MT</span>
+        <div>
+          <strong>Manuscript Tracker</strong>
+          <small>Dr. A. Antony Alosanai Promilton</small>
         </div>
       </div>
 
-      <div class="card">
-        <h2>Open actions</h2>
-        <div class="tablewrap">
-          <table class="simple" id="actions"></table>
-        </div>
-      </div>
-    </section>
+      <nav class="nav">
+        <button class="nav-item active" data-view="dashboard">
+          <svg viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/></svg>
+          Dashboard
+        </button>
+        <button class="nav-item" data-view="table">
+          <svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 10h18M9 4v16"/></svg>
+          Manuscripts
+        </button>
+        <button class="nav-item" data-view="board">
+          <svg viewBox="0 0 24 24"><path d="M4 4h5v16H4zM10 4h5v10h-5zM16 4h5v13h-5z"/></svg>
+          Pipeline board
+        </button>
+      </nav>
 
-    <section id="tab-inventory" class="panel">
-      <div class="toolbar">
-        <input type="search" id="search" placeholder="Search title, journal, ID, action…">
-        <select id="filterRole"></select>
-        <select id="filterStatus"></select>
-        <select id="filterPriority"></select>
-        <button class="primary" id="btnAdd">+ Add manuscript</button>
-        <button id="btnExportCsv">Export CSV</button>
-        <button id="btnExportJson">Export JSON</button>
-        <label class="btn" for="fileImport">Import JSON</label>
+      <div class="side-foot">
+        <button class="ghost" id="btnExportCsv">
+          <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0l-5-5m5 5l5-5M4 20h16"/></svg>
+          Export CSV
+        </button>
+        <button class="ghost" id="btnExportJson">
+          <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0l-5-5m5 5l5-5M4 20h16"/></svg>
+          Export JSON
+        </button>
+        <label class="ghost" for="fileImport">
+          <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 20h16"/></svg>
+          Import JSON
+        </label>
         <input type="file" id="fileImport" accept="application/json" hidden>
-        <button id="btnReset">Reset to repo data</button>
+        <button class="ghost" id="btnReset">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></svg>
+          Reset to repo data
+        </button>
       </div>
-      <p class="count" id="count"></p>
-      <div class="tablewrap">
-        <table id="inventory">
-          <thead>
-            <tr>
-              <th data-sort="no">No.</th>
-              <th data-sort="role">Role</th>
-              <th data-sort="journal">Journal</th>
-              <th data-sort="title">Title</th>
-              <th data-sort="manuscriptId">Manuscript ID</th>
-              <th data-sort="status">Status</th>
-              <th data-sort="latestEvent">Latest event</th>
-              <th data-sort="eventDate">Event date</th>
-              <th data-sort="nextAction">Next action</th>
-              <th data-sort="priority">Priority</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
+    </aside>
+
+    <div class="content">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Dashboard</h1>
+          <p class="sub" id="scopeLabel"></p>
+        </div>
+        <div class="top-actions">
+          <div class="segmented" id="periodSeg" role="group" aria-label="Time window">
+            <button data-months="6" class="on">6 months</button>
+            <button data-months="12">12 months</button>
+            <button data-months="0">All time</button>
+          </div>
+          <label class="search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+            <input type="search" id="search" placeholder="Search journal, title, action…">
+          </label>
+          <button class="btn-primary" id="btnAdd">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            New manuscript
+          </button>
+        </div>
+      </header>
+
+      <main>
+        <!-- Dashboard -->
+        <section class="view active" data-panel="dashboard">
+          <div class="kpis" id="kpis"></div>
+
+          <div class="grid-3">
+            <article class="card span-2">
+              <div class="card-head">
+                <div>
+                  <h3>Activity by month</h3>
+                  <p class="muted">Dated events in the selected window</p>
+                </div>
+              </div>
+              <div class="chart h260"><canvas id="chartTimeline"></canvas></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Status mix</h3>
+                  <p class="muted">Share of visible records</p>
+                </div>
+              </div>
+              <div class="chart h260"><canvas id="chartStatus"></canvas></div>
+            </article>
+          </div>
+
+          <div class="grid-2">
+            <article class="card">
+              <div class="card-head"><div><h3>Pipeline</h3><p class="muted">Records per stage</p></div></div>
+              <div id="pipeline" class="pipeline"></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <div><h3>Needs your action</h3><p class="muted" id="actionSub"></p></div>
+              </div>
+              <div id="actions" class="action-list"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Manuscripts table -->
+        <section class="view" data-panel="table">
+          <div class="filters">
+            <select id="filterRole"></select>
+            <select id="filterStatus"></select>
+            <select id="filterPriority"></select>
+            <span class="muted" id="count"></span>
+          </div>
+          <div class="card flush">
+            <div class="tablewrap">
+              <table id="inventory">
+                <thead>
+                  <tr>
+                    <th data-sort="no">No.</th>
+                    <th data-sort="role">Role</th>
+                    <th data-sort="journal">Journal</th>
+                    <th data-sort="title">Manuscript</th>
+                    <th data-sort="status">Status</th>
+                    <th data-sort="eventDate">Latest event</th>
+                    <th data-sort="nextAction">Next action</th>
+                    <th data-sort="priority">Priority</th>
+                    <th class="actions-col"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Pipeline board -->
+        <section class="view" data-panel="board">
+          <div class="board" id="board"></div>
+        </section>
+      </main>
+    </div>
+  </div>
 
   <dialog id="dlg">
     <form id="form">
-      <h2 id="formTitle">Add manuscript</h2>
+      <header class="dlg-head">
+        <h2 id="formTitle">New manuscript</h2>
+        <button type="button" class="icon-btn" id="btnClose" aria-label="Close">×</button>
+      </header>
       <div class="formgrid">
         <label>No.<input name="no" required></label>
-        <label>Role
-          <select name="role"></select>
-        </label>
+        <label>Role<select name="role"></select></label>
         <label class="wide">Journal / publisher<input name="journal" required></label>
         <label class="wide">Manuscript title<textarea name="title" rows="2" required></textarea></label>
         <label>Manuscript ID<input name="manuscriptId"></label>
         <label>Submitted<input name="submitted"></label>
         <label class="wide">Latest event<input name="latestEvent"></label>
         <label>Event date<input name="eventDate" placeholder="YYYY-MM-DD"></label>
-        <label>Status
-          <select name="status"></select>
-        </label>
+        <label>Status<select name="status"></select></label>
         <label class="wide">Next action<input name="nextAction"></label>
-        <label>Priority
-          <select name="priority"></select>
-        </label>
+        <label>Priority<select name="priority"></select></label>
         <label class="wide">Gmail thread ID(s)<input name="threads"></label>
         <label class="check"><input type="checkbox" name="needsAction"> Needs my action</label>
       </div>
-      <div class="formbtns">
-        <button type="button" id="btnCancel">Cancel</button>
-        <button type="submit" class="primary">Save</button>
-      </div>
+      <footer class="dlg-foot">
+        <button type="button" class="ghost" id="btnCancel">Cancel</button>
+        <button type="submit" class="btn-primary">Save</button>
+      </footer>
     </form>
   </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="js/app.js"></script>

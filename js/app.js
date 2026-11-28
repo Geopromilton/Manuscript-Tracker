@@ -3,50 +3,97 @@
 
   const STORE_KEY = 'manuscript-tracker-v1';
   const ROLES = ['Corresponding', 'Co-author', 'Confirm role'];
-  const STATUSES = [
-    'Submitted',
-    'Revision required',
-    'Revision due',
-    'Decision received (outcome unread)',
-    'Transfer offered',
-    'Accepted',
-    'Rejected',
-    'Confirmation pending',
-  ];
+  const STATUS_META = {
+    'Submitted': '#2563eb',
+    'Revision required': '#d97706',
+    'Revision due': '#d97706',
+    'Decision received (outcome unread)': '#7c3aed',
+    'Transfer offered': '#0d9488',
+    'Accepted': '#16a34a',
+    'Rejected': '#dc2626',
+    'Confirmation pending': '#64748b',
+  };
+  const STATUSES = Object.keys(STATUS_META);
   const PRIORITIES = ['Urgent', 'High', 'Normal'];
+  const PRIORITY_COLOR = { Urgent: '#dc2626', High: '#d97706', Normal: '#94a3b8' };
   const FIELDS = [
     'no', 'role', 'journal', 'title', 'manuscriptId', 'submitted',
     'latestEvent', 'eventDate', 'status', 'nextAction', 'priority', 'threads',
   ];
   const EXPORT_COLS = [...FIELDS, 'needsAction'];
-  const PALETTE = ['#1f3866', '#3d5a94', '#6f8cc0', '#a3b6d9', '#c9d5ea', '#8a6d3b', '#b7792b', '#5d7a5a'];
+  const TITLES = { dashboard: 'Dashboard', table: 'Manuscripts', board: 'Pipeline board' };
+
+  const state = {
+    records: [],
+    view: 'dashboard',
+    months: 6,
+    sortKey: 'no',
+    sortDir: 1,
+    editingId: null,
+    charts: {},
+  };
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => document.querySelectorAll(sel);
-
-  let records = [];
-  let sortKey = 'no';
-  let sortDir = 1;
-  let editingId = null;
-  const charts = {};
 
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
   ));
 
-  const options = (list, selected) => list
-    .map((v) => `<option value="${esc(v)}"${v === selected ? ' selected' : ''}>${esc(v)}</option>`)
-    .join('');
-
-  const statusClass = (s) => {
-    if (s === 'Accepted') return 'good';
-    if (s === 'Rejected') return 'bad';
-    if (s === 'Submitted') return 'info';
-    if (/^(Revision|Transfer|Decision)/.test(s)) return 'warn';
-    return 'neutral';
-  };
-
+  const colorOf = (s) => STATUS_META[s] || '#64748b';
+  const pill = (s) => `<span class="pill" style="--c:${colorOf(s)}">${esc(s)}</span>`;
+  const prioChip = (p) => `<span class="prio ${esc(p).toLowerCase()}">${esc(p)}</span>`;
+  const ttl = (t) => (!t || /^Not captured/.test(t) ? '<span class="nc">Title not captured</span>' : esc(t));
   const priorityRank = (p) => ({ Urgent: 0, High: 1, Normal: 2 }[p] ?? 3);
+
+  const sortVal = (r, k) => {
+    if (k === 'priority') return priorityRank(r.priority);
+    if (k === 'status') return STATUSES.indexOf(r.status);
+    return r[k] ?? '';
+  };
+  const compare = (a, b) => (typeof a === 'number' && typeof b === 'number'
+    ? a - b
+    : String(a).localeCompare(String(b), undefined, { numeric: true }));
+
+  // ---------- time window ----------
+
+  const ISO_DATE = /^(\d{4}-\d{2}-\d{2})/;
+
+  function recordDate(r) {
+    const m = ISO_DATE.exec(r.eventDate || '') || ISO_DATE.exec(r.submitted || '');
+    return m ? m[1] : null;
+  }
+
+  function cutoffISO() {
+    if (!state.months) return null;
+    const d = new Date();
+    d.setMonth(d.getMonth() - state.months);
+    return d.toISOString().slice(0, 10);
+  }
+
+  // Records with no usable date are kept, so nothing disappears silently.
+  function inWindow(r) {
+    const cut = cutoffISO();
+    const d = recordDate(r);
+    return !cut || !d || d >= cut;
+  }
+
+  const visible = () => state.records.filter(inWindow);
+
+  function filtered() {
+    const q = $('#search').value.trim().toLowerCase();
+    const role = $('#filterRole').value;
+    const status = $('#filterStatus').value;
+    const prio = $('#filterPriority').value;
+    const { sortKey: key, sortDir: dir } = state;
+    return visible()
+      .filter((r) => !role || r.role === role)
+      .filter((r) => !status || r.status === status)
+      .filter((r) => !prio || r.priority === prio)
+      .filter((r) => !q || [r.no, r.journal, r.title, r.manuscriptId, r.nextAction, r.latestEvent]
+        .join(' ').toLowerCase().includes(q))
+      .sort((x, y) => compare(sortVal(x, key), sortVal(y, key)) * dir);
+  }
 
   // ---------- data ----------
 
@@ -54,7 +101,7 @@
     const saved = localStorage.getItem(STORE_KEY);
     if (saved) {
       try {
-        records = JSON.parse(saved);
+        state.records = JSON.parse(saved);
         return;
       } catch (_) {
         localStorage.removeItem(STORE_KEY);
@@ -62,135 +109,245 @@
     }
     const res = await fetch('data/manuscripts.json', { cache: 'no-cache' });
     if (!res.ok) throw new Error(`data/manuscripts.json returned ${res.status}`);
-    records = await res.json();
+    state.records = await res.json();
   }
 
-  function persist() {
-    localStorage.setItem(STORE_KEY, JSON.stringify(records));
-  }
+  const persist = () => localStorage.setItem(STORE_KEY, JSON.stringify(state.records));
 
   function nextNo() {
-    const max = Math.max(0, ...records.map((r) => parseInt(r.no, 10) || 0));
+    const max = Math.max(0, ...state.records.map((r) => parseInt(r.no, 10) || 0));
     return String(max + 1);
   }
 
-  // ---------- rendering ----------
+  // ---------- header ----------
 
-  function render() {
-    renderDashboard();
-    renderInventory();
+  function scopeText(rows) {
+    const total = state.records.length;
+    if (!state.months) return `All time · ${rows.length} of ${total} records`;
+    const label = new Date(`${cutoffISO()}T00:00:00`).toLocaleDateString('en-GB', {
+      day: 'numeric', month: 'short', year: 'numeric',
+    });
+    return `Last ${state.months} months, since ${label} · ${rows.length} of ${total} records`;
   }
 
-  function renderDashboard() {
-    const count = (fn) => records.filter(fn).length;
-    const kpis = [
-      ['Total manuscripts', records.length],
-      ['Corresponding', count((r) => r.role === 'Corresponding')],
-      ['Co-author', count((r) => r.role === 'Co-author')],
-      ['Submitted', count((r) => r.status === 'Submitted')],
-      ['Accepted', count((r) => r.status === 'Accepted')],
-      ['Rejected', count((r) => r.status === 'Rejected')],
-      ['Transfer offered', count((r) => r.status === 'Transfer offered')],
-      ['Revision due or required', count((r) => /^Revision/.test(r.status))],
-      ['Needs my action', count((r) => r.needsAction)],
+  function renderHeader(rows) {
+    $('#pageTitle').textContent = TITLES[state.view];
+    $('#scopeLabel').textContent = scopeText(rows);
+  }
+
+  // ---------- dashboard ----------
+
+  function renderKpis(rows) {
+    const n = rows.length;
+    const count = (fn) => rows.filter(fn).length;
+    const share = (k) => (n ? `${Math.round((k / n) * 100)}% of visible` : 'none in this window');
+    const corr = count((r) => r.role === 'Corresponding');
+    const co = count((r) => r.role === 'Co-author');
+    const sub = count((r) => r.status === 'Submitted');
+    const acc = count((r) => r.status === 'Accepted');
+    const rej = count((r) => r.status === 'Rejected');
+    const rev = count((r) => /^Revision/.test(r.status));
+    const needs = state.records.filter((r) => r.needsAction).length;
+
+    const cards = [
+      ['Manuscripts', n, `${state.records.length} recorded in total`, '#1f3866'],
+      ['Corresponding', corr, share(corr), '#2563eb'],
+      ['Co-author', co, share(co), '#7c3aed'],
+      ['Submitted', sub, share(sub), '#0ea5e9'],
+      ['Accepted', acc, share(acc), '#16a34a'],
+      ['Rejected', rej, share(rej), '#dc2626'],
+      ['Revisions', rev, share(rev), '#d97706'],
+      ['Needs my action', needs, 'always shown, any date', '#be123c'],
     ];
-    $('#kpis').innerHTML = kpis
-      .map(([label, value]) => `<div class="kpi"><span class="v">${value}</span><span class="l">${esc(label)}</span></div>`)
-      .join('');
 
-    const statusLabels = STATUSES.filter((s) => count((r) => r.status === s) > 0);
-    makeChart('chartStatus', 'bar', statusLabels,
-      statusLabels.map((s) => count((r) => r.status === s)));
-
-    const roleLabels = ROLES.filter((r) => count((x) => x.role === r) > 0);
-    makeChart('chartRole', 'doughnut', roleLabels,
-      roleLabels.map((r) => count((x) => x.role === r)));
-
-    const open = records
-      .filter((r) => r.needsAction)
-      .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
-
-    $('#actions').innerHTML = `
-      <thead><tr><th>No.</th><th>Journal</th><th>Manuscript</th><th>Next action</th><th>Priority</th></tr></thead>
-      <tbody>${open.length ? open.map((r) => `
-        <tr>
-          <td>${esc(r.no)}</td>
-          <td>${esc(r.journal)}</td>
-          <td>${esc(r.title)}</td>
-          <td>${esc(r.nextAction)}</td>
-          <td><span class="prio ${esc(r.priority).toLowerCase()}">${esc(r.priority)}</span></td>
-        </tr>`).join('') : '<tr><td colspan="5">Nothing waiting on you.</td></tr>'}
-      </tbody>`;
+    $('#kpis').innerHTML = cards.map(([label, value, sub2, color]) => `
+      <div class="kpi" style="--c:${color}">
+        <span class="l">${esc(label)}</span>
+        <span class="v">${value}</span>
+        <span class="s">${esc(sub2)}</span>
+      </div>`).join('');
   }
 
-  function makeChart(id, type, labels, data) {
+  function makeChart(id, type, labels, data, colors) {
     if (typeof Chart === 'undefined') return;
-    if (charts[id]) charts[id].destroy();
+    if (state.charts[id]) state.charts[id].destroy();
     const isBar = type === 'bar';
-    charts[id] = new Chart($(`#${id}`), {
+    state.charts[id] = new Chart($(`#${id}`), {
       type,
       data: {
         labels,
         datasets: [{
           data,
-          backgroundColor: labels.map((_, i) => PALETTE[i % PALETTE.length]),
+          backgroundColor: colors,
           borderColor: '#ffffff',
-          borderWidth: 1,
+          borderWidth: isBar ? 0 : 2,
+          borderRadius: isBar ? 8 : 0,
+          maxBarThickness: 44,
         }],
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        indexAxis: isBar ? 'y' : 'x',
-        plugins: { legend: { display: !isBar, position: 'bottom' } },
-        scales: isBar ? { x: { beginAtZero: true, ticks: { precision: 0 } } } : undefined,
+        cutout: isBar ? undefined : '68%',
+        plugins: {
+          legend: { display: !isBar, position: 'bottom', labels: { usePointStyle: true, padding: 16 } },
+        },
+        scales: isBar
+          ? {
+            x: { grid: { display: false } },
+            y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#eef2f7' } },
+          }
+          : undefined,
       },
     });
   }
 
-  function filteredRecords() {
-    const q = $('#search').value.trim().toLowerCase();
-    const role = $('#filterRole').value;
-    const status = $('#filterStatus').value;
-    const priority = $('#filterPriority').value;
-    return records
-      .filter((r) => !role || r.role === role)
-      .filter((r) => !status || r.status === status)
-      .filter((r) => !priority || r.priority === priority)
-      .filter((r) => !q || [r.journal, r.title, r.manuscriptId, r.nextAction, r.latestEvent]
-        .join(' ').toLowerCase().includes(q))
-      .sort((a, b) => sortDir * String(a[sortKey] ?? '')
-        .localeCompare(String(b[sortKey] ?? ''), undefined, { numeric: true }));
+  function renderTimeline(rows) {
+    const now = new Date();
+    const end = new Date(now.getFullYear(), now.getMonth(), 1);
+    let start;
+    const cut = cutoffISO();
+    if (cut) {
+      start = new Date(`${cut}T00:00:00`);
+    } else {
+      const dates = state.records.map(recordDate).filter(Boolean).sort();
+      start = dates.length ? new Date(`${dates[0]}T00:00:00`) : end;
+    }
+    start = new Date(start.getFullYear(), start.getMonth(), 1);
+
+    const keys = [];
+    for (let d = new Date(start); d <= end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    }
+    const labels = keys.map((k) => {
+      const [y, m] = k.split('-');
+      return new Date(Number(y), Number(m) - 1, 1).toLocaleString('en-GB', { month: 'short', year: '2-digit' });
+    });
+    const data = keys.map((k) => rows.filter((r) => (recordDate(r) || '').startsWith(k)).length);
+    makeChart('chartTimeline', 'bar', labels, data, '#3b5fb0');
   }
 
-  function renderInventory() {
-    const rows = filteredRecords();
-    $('#count').textContent =
-      `${rows.length} of ${records.length} records. Edits are saved in this browser; export JSON and commit it to data/manuscripts.json to share them.`;
+  function renderStatus(rows) {
+    const present = STATUSES.filter((s) => rows.some((r) => r.status === s));
+    makeChart(
+      'chartStatus', 'doughnut', present,
+      present.map((s) => rows.filter((r) => r.status === s).length),
+      present.map(colorOf),
+    );
+  }
 
-    $('#inventory tbody').innerHTML = rows.map((r) => `
+  function renderPipeline(rows) {
+    const present = STATUSES
+      .map((s) => ({ s, n: rows.filter((r) => r.status === s).length }))
+      .filter((x) => x.n > 0);
+    const max = Math.max(1, ...present.map((x) => x.n));
+    $('#pipeline').innerHTML = present.length
+      ? present.map(({ s, n }) => `
+        <div class="pipe-row" style="--c:${colorOf(s)}">
+          <span class="pipe-name"><span class="dot"></span>${esc(s)}</span>
+          <span class="pipe-track"><span class="pipe-fill" style="width:${(n / max) * 100}%"></span></span>
+          <span class="pipe-n">${n}</span>
+        </div>`).join('')
+      : '<div class="empty">No manuscripts in this window.</div>';
+  }
+
+  function renderActions() {
+    const open = state.records
+      .filter((r) => r.needsAction)
+      .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority)
+        || String(a.no).localeCompare(String(b.no), undefined, { numeric: true }));
+    $('#actionSub').textContent = `${open.length} open · shown regardless of date`;
+    $('#actions').innerHTML = open.length
+      ? open.map((r) => `
+        <button class="action" data-edit="${esc(r.id)}" style="--p:${PRIORITY_COLOR[r.priority] || '#94a3b8'}">
+          <span class="t">${ttl(r.title)}</span>${prioChip(r.priority)}
+          <span class="j">No. ${esc(r.no)} · ${esc(r.journal)}</span>
+          <span class="n">${esc(r.nextAction)}</span>
+        </button>`).join('')
+      : '<div class="empty">Nothing waiting on you.</div>';
+  }
+
+  // ---------- manuscripts table ----------
+
+  function renderTable(rows) {
+    $('#count').textContent = `${rows.length} shown`;
+    const body = $('#inventory tbody');
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="9"><div class="empty">No manuscripts match these filters.</div></td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map((r) => `
       <tr>
         <td>${esc(r.no)}</td>
-        <td>${esc(r.role)}</td>
-        <td>${esc(r.journal)}</td>
-        <td class="title">${esc(r.title)}</td>
-        <td class="mono">${esc(r.manuscriptId)}</td>
-        <td><span class="badge ${statusClass(r.status)}">${esc(r.status)}</span></td>
-        <td>${esc(r.latestEvent)}</td>
-        <td>${esc(r.eventDate)}</td>
+        <td class="role">${esc(r.role)}</td>
+        <td class="journal">${esc(r.journal)}</td>
+        <td class="title">
+          <div class="t">${ttl(r.title)}</div>
+          ${r.manuscriptId && r.manuscriptId !== 'Not captured' ? `<div class="id">${esc(r.manuscriptId)}</div>` : ''}
+        </td>
+        <td>${pill(r.status)}</td>
+        <td>${esc(r.latestEvent)}<div class="muted">${esc(r.eventDate)}</div></td>
         <td>${esc(r.nextAction)}</td>
-        <td><span class="prio ${esc(r.priority).toLowerCase()}">${esc(r.priority)}</span></td>
-        <td class="rowbtns">
+        <td>${prioChip(r.priority)}</td>
+        <td class="actions-col">
           <button data-edit="${esc(r.id)}">Edit</button>
-          <button class="danger" data-del="${esc(r.id)}">Delete</button>
+          <button class="del" data-del="${esc(r.id)}">Delete</button>
         </td>
       </tr>`).join('');
 
     $$('#inventory thead th[data-sort]').forEach((th) => {
-      const key = th.dataset.sort;
-      th.textContent = th.textContent.replace(/ [▲▼]$/, '');
-      if (key === sortKey) th.textContent += sortDir === 1 ? ' ▲' : ' ▼';
+      if (th.dataset.sort === state.sortKey) th.dataset.dir = state.sortDir;
+      else delete th.dataset.dir;
     });
+  }
+
+  // ---------- pipeline board ----------
+
+  function renderBoard(rows) {
+    const present = STATUSES.filter((s) => rows.some((r) => r.status === s));
+    $('#board').innerHTML = present.length
+      ? present.map((s) => {
+        const items = rows.filter((r) => r.status === s);
+        return `
+          <div class="col">
+            <div class="col-head">${pill(s)}<span class="count">${items.length}</span></div>
+            ${items.map((r) => `
+              <button class="card-mini" data-edit="${esc(r.id)}">
+                <div class="t">${ttl(r.title)}</div>
+                <div class="j">No. ${esc(r.no)} · ${esc(r.journal)}</div>
+                <div class="row">${prioChip(r.priority)}<span class="role">${esc(r.role)}</span></div>
+                <div class="n">${esc(r.nextAction)}</div>
+              </button>`).join('')}
+          </div>`;
+      }).join('')
+      : '<div class="empty card">No manuscripts match these filters.</div>';
+  }
+
+  // ---------- render orchestration ----------
+
+  function renderAll() {
+    const rows = visible();
+    renderHeader(rows);
+    renderKpis(rows);
+    renderTimeline(rows);
+    renderStatus(rows);
+    renderPipeline(rows);
+    renderActions();
+    renderTable(filtered());
+    renderBoard(filtered());
+  }
+
+  function renderLists() {
+    renderHeader(visible());
+    renderTable(filtered());
+    renderBoard(filtered());
+  }
+
+  function setView(view) {
+    state.view = view;
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    $$('.view').forEach((s) => s.classList.toggle('active', s.dataset.panel === view));
+    renderHeader(visible());
   }
 
   // ---------- form ----------
@@ -198,8 +355,8 @@
   function openForm(rec) {
     const f = $('#form');
     f.reset();
-    editingId = rec ? rec.id : null;
-    $('#formTitle').textContent = rec ? `Edit No. ${rec.no}` : 'Add manuscript';
+    state.editingId = rec ? rec.id : null;
+    $('#formTitle').textContent = rec ? `Edit No. ${rec.no}` : 'New manuscript';
     FIELDS.forEach((k) => { f.elements[k].value = rec?.[k] ?? ''; });
     f.elements.needsAction.checked = Boolean(rec?.needsAction);
     if (!rec) {
@@ -220,19 +377,20 @@
     data.needsAction = f.elements.needsAction.checked;
 
     if (!data.no || !data.journal || !data.title) {
-      alert('No., Journal and Title are required.');
+      toast('No., Journal and Title are required');
       return;
     }
 
-    if (editingId) {
-      const i = records.findIndex((r) => r.id === editingId);
-      if (i !== -1) records[i] = { ...data, id: editingId };
+    if (state.editingId) {
+      const i = state.records.findIndex((r) => r.id === state.editingId);
+      if (i !== -1) state.records[i] = { ...data, id: state.editingId };
     } else {
-      records.push({ ...data, id: `m${Date.now().toString(36)}` });
+      state.records.push({ ...data, id: `m${Date.now().toString(36)}` });
     }
     persist();
     $('#dlg').close();
-    render();
+    toast(`Saved No. ${data.no}`);
+    renderAll();
   }
 
   // ---------- export / import ----------
@@ -249,64 +407,89 @@
   function exportCsv() {
     const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [EXPORT_COLS.join(',')];
-    records.forEach((r) => lines.push(EXPORT_COLS.map((c) => cell(r[c])).join(',')));
+    state.records.forEach((r) => lines.push(EXPORT_COLS.map((c) => cell(r[c])).join(',')));
     download('manuscripts.csv', lines.join('\n'), 'text/csv');
+    toast('CSV downloaded');
   }
 
   function exportJson() {
-    download('manuscripts.json', JSON.stringify(records, null, 2), 'application/json');
+    download('manuscripts.json', JSON.stringify(state.records, null, 2), 'application/json');
+    toast('JSON downloaded. Commit it to data/manuscripts.json to share.');
   }
 
   async function importJson(file) {
     try {
       const data = JSON.parse(await file.text());
-      if (!Array.isArray(data)) throw new Error('The file must contain a JSON array of records.');
-      if (!confirm(`Replace the ${records.length} current records with the ${data.length} records in this file?`)) return;
-      records = data.map((r, i) => ({ id: `i${i}${Date.now().toString(36)}`, ...r }));
+      if (!Array.isArray(data)) throw new Error('the file must contain a JSON array of records');
+      if (!confirm(`Replace the ${state.records.length} current records with the ${data.length} in this file?`)) return;
+      state.records = data.map((r, i) => ({ id: `i${i}${Date.now().toString(36)}`, ...r }));
       persist();
-      render();
+      toast(`Imported ${data.length} records`);
+      renderAll();
     } catch (err) {
-      alert(`Import failed: ${err.message}`);
+      toast(`Import failed: ${err.message}`);
     }
+  }
+
+  // ---------- toast ----------
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
   }
 
   // ---------- events ----------
 
   function bindEvents() {
-    $$('.tab').forEach((btn) => btn.addEventListener('click', () => {
-      $$('.tab').forEach((b) => b.classList.toggle('active', b === btn));
-      $$('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${btn.dataset.tab}`));
-      if (btn.dataset.tab === 'inventory') renderInventory();
+    $$('.nav-item').forEach((btn) => btn.addEventListener('click', () => {
+      setView(btn.dataset.view);
+      renderLists();
     }));
 
-    ['#search', '#filterRole', '#filterStatus', '#filterPriority']
-      .forEach((sel) => $(sel).addEventListener('input', renderInventory));
+    $$('#periodSeg button').forEach((btn) => btn.addEventListener('click', () => {
+      state.months = Number(btn.dataset.months);
+      $$('#periodSeg button').forEach((b) => b.classList.toggle('on', b === btn));
+      renderAll();
+    }));
+
+    $('#search').addEventListener('input', renderLists);
+    ['#filterRole', '#filterStatus', '#filterPriority'].forEach((sel) => $(sel).addEventListener('change', renderLists));
 
     $$('#inventory thead th[data-sort]').forEach((th) => th.addEventListener('click', () => {
       const key = th.dataset.sort;
-      sortDir = key === sortKey ? -sortDir : 1;
-      sortKey = key;
-      renderInventory();
+      state.sortDir = key === state.sortKey ? -state.sortDir : 1;
+      state.sortKey = key;
+      renderLists();
     }));
 
-    $('#inventory tbody').addEventListener('click', (e) => {
+    const onEdit = (e) => {
       const edit = e.target.closest('[data-edit]');
       const del = e.target.closest('[data-del]');
       if (edit) {
-        openForm(records.find((r) => r.id === edit.dataset.edit));
+        openForm(state.records.find((r) => r.id === edit.dataset.edit));
       } else if (del) {
-        const rec = records.find((r) => r.id === del.dataset.del);
+        const rec = state.records.find((r) => r.id === del.dataset.del);
         if (rec && confirm(`Delete No. ${rec.no}: ${rec.title}?`)) {
-          records = records.filter((r) => r.id !== rec.id);
+          state.records = state.records.filter((r) => r.id !== rec.id);
           persist();
-          render();
+          toast(`Deleted No. ${rec.no}`);
+          renderAll();
         }
       }
-    });
+    };
+    $('#inventory tbody').addEventListener('click', onEdit);
+    $('#board').addEventListener('click', onEdit);
+    $('#actions').addEventListener('click', onEdit);
 
     $('#btnAdd').addEventListener('click', () => openForm(null));
+    $('#btnClose').addEventListener('click', () => $('#dlg').close());
     $('#btnCancel').addEventListener('click', () => $('#dlg').close());
     $('#form').addEventListener('submit', onSave);
+
     $('#btnExportCsv').addEventListener('click', exportCsv);
     $('#btnExportJson').addEventListener('click', exportJson);
     $('#fileImport').addEventListener('change', (e) => {
@@ -315,31 +498,37 @@
       if (file) importJson(file);
     });
     $('#btnReset').addEventListener('click', async () => {
-      if (!confirm('Discard edits made in this browser and reload the data from data/manuscripts.json?')) return;
+      if (!confirm('Discard edits made in this browser and reload data/manuscripts.json?')) return;
       localStorage.removeItem(STORE_KEY);
       await loadRecords();
-      render();
+      toast('Reloaded repository data');
+      renderAll();
     });
   }
 
   function populateControls() {
-    $('#filterRole').innerHTML = '<option value="">All roles</option>' + options(ROLES);
-    $('#filterStatus').innerHTML = '<option value="">All statuses</option>' + options(STATUSES);
-    $('#filterPriority').innerHTML = '<option value="">All priorities</option>' + options(PRIORITIES);
-    $('#form').elements.role.innerHTML = options(ROLES);
-    $('#form').elements.status.innerHTML = options(STATUSES);
-    $('#form').elements.priority.innerHTML = options(PRIORITIES);
+    const opts = (list) => list.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    $('#filterRole').innerHTML = '<option value="">All roles</option>' + opts(ROLES);
+    $('#filterStatus').innerHTML = '<option value="">All statuses</option>' + opts(STATUSES);
+    $('#filterPriority').innerHTML = '<option value="">All priorities</option>' + opts(PRIORITIES);
+    $('#form').elements.role.innerHTML = opts(ROLES);
+    $('#form').elements.status.innerHTML = opts(STATUSES);
+    $('#form').elements.priority.innerHTML = opts(PRIORITIES);
   }
 
   async function init() {
+    if (typeof Chart !== 'undefined') {
+      Chart.defaults.font.family = "'Times New Roman', Times, serif";
+      Chart.defaults.color = '#64748b';
+    }
     populateControls();
     bindEvents();
     await loadRecords();
-    render();
+    renderAll();
   }
 
   init().catch((err) => {
-    document.querySelector('main').insertAdjacentHTML(
+    document.querySelector('.content main').insertAdjacentHTML(
       'afterbegin',
       `<p class="error">Could not load the data: ${esc(err.message)}. Open the site over http (GitHub Pages or a local server), not as a file.</p>`,
     );
