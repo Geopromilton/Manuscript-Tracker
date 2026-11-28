@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Manuscript Tracker</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Manuscript Tracker</h1>
+      <p class="sub">Corresponding and co-author submissions, 28 May – 28 Nov 2026</p>
+    </div>
+    <nav>
+      <button class="tab active" data-tab="dashboard">Dashboard</button>
+      <button class="tab" data-tab="inventory">Inventory</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-dashboard" class="panel active">
+      <div class="kpis" id="kpis"></div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>By status</h2>
+          <div class="chartbox"><canvas id="chartStatus"></canvas></div>
+        </div>
+        <div class="card">
+          <h2>By role</h2>
+          <div class="chartbox"><canvas id="chartRole"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Open actions</h2>
+        <div class="tablewrap">
+          <table class="simple" id="actions"></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-inventory" class="panel">
+      <div class="toolbar">
+        <input type="search" id="search" placeholder="Search title, journal, ID, action…">
+        <select id="filterRole"></select>
+        <select id="filterStatus"></select>
+        <select id="filterPriority"></select>
+        <button class="primary" id="btnAdd">+ Add manuscript</button>
+        <button id="btnExportCsv">Export CSV</button>
+        <button id="btnExportJson">Export JSON</button>
+        <label class="btn" for="fileImport">Import JSON</label>
+        <input type="file" id="fileImport" accept="application/json" hidden>
+        <button id="btnReset">Reset to repo data</button>
+      </div>
+      <p class="count" id="count"></p>
+      <div class="tablewrap">
+        <table id="inventory">
+          <thead>
+            <tr>
+              <th data-sort="no">No.</th>
+              <th data-sort="role">Role</th>
+              <th data-sort="journal">Journal</th>
+              <th data-sort="title">Title</th>
+              <th data-sort="manuscriptId">Manuscript ID</th>
+              <th data-sort="status">Status</th>
+              <th data-sort="latestEvent">Latest event</th>
+              <th data-sort="eventDate">Event date</th>
+              <th data-sort="nextAction">Next action</th>
+              <th data-sort="priority">Priority</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="dlg">
+    <form id="form">
+      <h2 id="formTitle">Add manuscript</h2>
+      <div class="formgrid">
+        <label>No.<input name="no" required></label>
+        <label>Role
+          <select name="role"></select>
+        </label>
+        <label class="wide">Journal / publisher<input name="journal" required></label>
+        <label class="wide">Manuscript title<textarea name="title" rows="2" required></textarea></label>
+        <label>Manuscript ID<input name="manuscriptId"></label>
+        <label>Submitted<input name="submitted"></label>
+        <label class="wide">Latest event<input name="latestEvent"></label>
+        <label>Event date<input name="eventDate" placeholder="YYYY-MM-DD"></label>
+        <label>Status
+          <select name="status"></select>
+        </label>
+        <label class="wide">Next action<input name="nextAction"></label>
+        <label>Priority
+          <select name="priority"></select>
+        </label>
+        <label class="wide">Gmail thread ID(s)<input name="threads"></label>
+        <label class="check"><input type="checkbox" name="needsAction"> Needs my action</label>
+      </div>
+      <div class="formbtns">
+        <button type="button" id="btnCancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
