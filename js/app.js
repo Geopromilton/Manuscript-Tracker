@@ -1,7 +1,9 @@
 (() => {
   'use strict';
 
-  const STORE_KEY = 'manuscript-tracker-v1';
+  const SETTINGS_KEY = 'mt-settings-v1';
+  const OPS_KEY = 'mt-pending-v1';
+  const DEFAULT_REPO = 'Geopromilton/Manuscript-Tracker';
   const ROLES = ['Corresponding', 'Co-author', 'Confirm role'];
   const STATUS_META = {
     'Submitted': '#2563eb',
@@ -11,6 +13,7 @@
     'Transfer offered': '#0d9488',
     'Accepted': '#16a34a',
     'Rejected': '#dc2626',
+    'Withdrawn': '#6b7280',
     'Confirmation pending': '#64748b',
   };
   const STATUSES = Object.keys(STATUS_META);
@@ -20,11 +23,13 @@
     'no', 'role', 'journal', 'title', 'manuscriptId', 'submitted',
     'latestEvent', 'eventDate', 'status', 'nextAction', 'priority', 'threads',
   ];
-  const EXPORT_COLS = [...FIELDS, 'needsAction'];
+  const ALL_FIELDS = [...FIELDS, 'needsAction'];
   const TITLES = { dashboard: 'Dashboard', table: 'Manuscripts', board: 'Pipeline board' };
 
   const state = {
-    records: [],
+    base: [],     // records as stored in the repository
+    ops: [],      // unsaved changes made in this browser
+    records: [],  // base with ops applied: what the screen shows
     view: 'dashboard',
     months: 6,
     sortKey: 'no',
@@ -71,7 +76,7 @@
     return d.toISOString().slice(0, 10);
   }
 
-  // Records with no usable date are kept, so nothing disappears silently.
+  // Undated records are kept, so nothing disappears silently.
   function inWindow(r) {
     const cut = cutoffISO();
     const d = recordDate(r);
@@ -95,31 +100,170 @@
       .sort((x, y) => compare(sortVal(x, key), sortVal(y, key)) * dir);
   }
 
-  // ---------- data ----------
+  // ---------- settings and GitHub access ----------
 
-  async function loadRecords() {
-    const saved = localStorage.getItem(STORE_KEY);
-    if (saved) {
-      try {
-        state.records = JSON.parse(saved);
-        return;
-      } catch (_) {
-        localStorage.removeItem(STORE_KEY);
-      }
+  function loadSettings() {
+    try {
+      return { repo: DEFAULT_REPO, branch: 'main', token: '', ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+    } catch (_) {
+      return { repo: DEFAULT_REPO, branch: 'main', token: '' };
+    }
+  }
+
+  function saveSettings(s) {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  }
+
+  const ghHeaders = (token) => ({
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  });
+
+  const contentsUrl = (s) => `https://api.github.com/repos/${s.repo}/contents/data/manuscripts.json`;
+
+  function decodeB64(b64) {
+    const bytes = Uint8Array.from(atob(b64.replace(/\n/g, '')), (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+
+  function encodeB64(text) {
+    let bin = '';
+    for (const b of new TextEncoder().encode(text)) bin += String.fromCharCode(b);
+    return btoa(bin);
+  }
+
+  // With a token, reads the repository copy directly (always fresh).
+  // Without one, reads the published site, which can lag a few minutes.
+  async function readRemote(s) {
+    if (s.token) {
+      const res = await fetch(`${contentsUrl(s)}?ref=${encodeURIComponent(s.branch)}`, {
+        headers: ghHeaders(s.token), cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`GitHub read failed (${res.status})`);
+      const body = await res.json();
+      return { records: JSON.parse(decodeB64(body.content)), sha: body.sha };
     }
     const res = await fetch('data/manuscripts.json', { cache: 'no-cache' });
     if (!res.ok) throw new Error(`data/manuscripts.json returned ${res.status}`);
-    state.records = await res.json();
+    return { records: await res.json(), sha: null };
   }
 
-  const persist = () => localStorage.setItem(STORE_KEY, JSON.stringify(state.records));
+  // ---------- changes (ops) ----------
 
-  function nextNo() {
-    const max = Math.max(0, ...state.records.map((r) => parseInt(r.no, 10) || 0));
-    return String(max + 1);
+  function applyOps(base, ops) {
+    let list = base.map((r) => ({ ...r }));
+    for (const op of ops) {
+      if (op.type === 'add') {
+        if (!list.some((r) => r.id === op.record.id)) list.push({ ...op.record });
+      } else if (op.type === 'update') {
+        const r = list.find((x) => x.id === op.id);
+        if (r) Object.assign(r, op.fields);
+      } else if (op.type === 'delete') {
+        list = list.filter((x) => x.id !== op.id);
+      }
+    }
+    return list;
   }
 
-  // ---------- header ----------
+  function pushAdd(record) {
+    state.ops.push({ type: 'add', record });
+  }
+
+  function pushUpdate(id, fields) {
+    const pending = state.ops.find((o) => o.type === 'add' && o.record.id === id);
+    if (pending) {
+      Object.assign(pending.record, fields);
+      return;
+    }
+    let op = state.ops.find((o) => o.type === 'update' && o.id === id);
+    if (!op) {
+      op = { type: 'update', id, fields: {} };
+      state.ops.push(op);
+    }
+    Object.assign(op.fields, fields);
+  }
+
+  function pushDelete(id) {
+    const wasLocal = state.ops.some((o) => o.type === 'add' && o.record.id === id);
+    state.ops = state.ops.filter((o) => !(
+      (o.type === 'add' && o.record.id === id) || (o.type === 'update' && o.id === id)
+    ));
+    if (!wasLocal) state.ops.push({ type: 'delete', id });
+  }
+
+  function recompute() {
+    state.records = applyOps(state.base, state.ops);
+    localStorage.setItem(OPS_KEY, JSON.stringify(state.ops));
+    renderSyncBar();
+  }
+
+  function renderSyncBar() {
+    const n = state.ops.length;
+    $('#syncBar').hidden = n === 0;
+    $('#pendingCount').textContent = `${n} unsaved change${n === 1 ? '' : 's'}`;
+    $('#btnSave').textContent = loadSettings().token ? 'Save to GitHub' : 'Add token to save';
+  }
+
+  async function refreshFromGitHub({ quiet = false } = {}) {
+    try {
+      const remote = await readRemote(loadSettings());
+      state.base = remote.records;
+      recompute();
+      renderAll();
+      if (!quiet) toast('Refreshed from the repository');
+    } catch (err) {
+      toast(`Could not refresh: ${err.message}`);
+    }
+  }
+
+  async function saveToGitHub() {
+    const s = loadSettings();
+    if (!s.token) {
+      toast('Add a GitHub token in Settings to save');
+      openSettings();
+      return;
+    }
+    if (!state.ops.length) {
+      toast('Nothing to save');
+      return;
+    }
+    const btn = $('#btnSave');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    try {
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        // Apply the changes to the latest repository copy so mail-sync updates survive.
+        const remote = await readRemote(s);
+        const next = applyOps(remote.records, state.ops);
+        const res = await fetch(contentsUrl(s), {
+          method: 'PUT',
+          headers: { ...ghHeaders(s.token), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: `Dashboard update: ${state.ops.length} change${state.ops.length === 1 ? '' : 's'}`,
+            content: encodeB64(`${JSON.stringify(next, null, 2)}\n`),
+            sha: remote.sha,
+            branch: s.branch,
+          }),
+        });
+        if (res.status === 409 && attempt === 1) continue; // file moved underneath; reread and retry
+        if (!res.ok) throw new Error(`GitHub save failed (${res.status})`);
+        state.base = next;
+        state.ops = [];
+        recompute();
+        renderAll();
+        toast('Saved to GitHub. The site updates in about a minute.');
+        break;
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      btn.disabled = false;
+      renderSyncBar();
+    }
+  }
+
+  // ---------- render ----------
 
   function scopeText(rows) {
     const total = state.records.length;
@@ -134,8 +278,6 @@
     $('#pageTitle').textContent = TITLES[state.view];
     $('#scopeLabel').textContent = scopeText(rows);
   }
-
-  // ---------- dashboard ----------
 
   function renderKpis(rows) {
     const n = rows.length;
@@ -267,8 +409,6 @@
       : '<div class="empty">Nothing waiting on you.</div>';
   }
 
-  // ---------- manuscripts table ----------
-
   function renderTable(rows) {
     $('#count').textContent = `${rows.length} shown`;
     const body = $('#inventory tbody');
@@ -301,8 +441,6 @@
     });
   }
 
-  // ---------- pipeline board ----------
-
   function renderBoard(rows) {
     const present = STATUSES.filter((s) => rows.some((r) => r.status === s));
     $('#board').innerHTML = present.length
@@ -323,8 +461,6 @@
       : '<div class="empty card">No manuscripts match these filters.</div>';
   }
 
-  // ---------- render orchestration ----------
-
   function renderAll() {
     const rows = visible();
     renderHeader(rows);
@@ -335,6 +471,7 @@
     renderActions();
     renderTable(filtered());
     renderBoard(filtered());
+    renderSyncBar();
   }
 
   function renderLists() {
@@ -350,7 +487,12 @@
     renderHeader(visible());
   }
 
-  // ---------- form ----------
+  // ---------- record form ----------
+
+  function nextNo() {
+    const max = Math.max(0, ...state.records.map((r) => parseInt(r.no, 10) || 0));
+    return String(max + 1);
+  }
 
   function openForm(rec) {
     const f = $('#form');
@@ -382,15 +524,47 @@
     }
 
     if (state.editingId) {
-      const i = state.records.findIndex((r) => r.id === state.editingId);
-      if (i !== -1) state.records[i] = { ...data, id: state.editingId };
+      // Store only the fields that changed, so automatic updates to other fields survive.
+      const old = state.records.find((r) => r.id === state.editingId);
+      const changed = {};
+      ALL_FIELDS.forEach((k) => {
+        const fallback = k === 'needsAction' ? false : '';
+        if (data[k] !== (old?.[k] ?? fallback)) changed[k] = data[k];
+      });
+      if (Object.keys(changed).length) pushUpdate(state.editingId, changed);
     } else {
-      state.records.push({ ...data, id: `m${Date.now().toString(36)}` });
+      pushAdd({ ...data, id: `m${Date.now().toString(36)}` });
     }
-    persist();
     $('#dlg').close();
-    toast(`Saved No. ${data.no}`);
+    recompute();
     renderAll();
+    toast(`Saved No. ${data.no} in this browser. Click "Save to GitHub" to publish.`);
+  }
+
+  // ---------- settings ----------
+
+  function openSettings() {
+    const s = loadSettings();
+    const f = $('#settingsForm');
+    f.elements.repo.value = s.repo;
+    f.elements.branch.value = s.branch;
+    f.elements.token.value = '';
+    f.elements.token.placeholder = s.token ? 'Token saved. Leave blank to keep it.' : 'github_pat_…';
+    $('#settings').showModal();
+  }
+
+  function onSettingsSave(e) {
+    e.preventDefault();
+    const f = $('#settingsForm');
+    const current = loadSettings();
+    saveSettings({
+      repo: f.elements.repo.value.trim() || DEFAULT_REPO,
+      branch: f.elements.branch.value.trim() || 'main',
+      token: f.elements.token.value.trim() || current.token,
+    });
+    $('#settings').close();
+    toast('Settings saved');
+    refreshFromGitHub({ quiet: true });
   }
 
   // ---------- export / import ----------
@@ -406,26 +580,45 @@
 
   function exportCsv() {
     const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [EXPORT_COLS.join(',')];
-    state.records.forEach((r) => lines.push(EXPORT_COLS.map((c) => cell(r[c])).join(',')));
+    const lines = [ALL_FIELDS.join(',')];
+    state.records.forEach((r) => lines.push(ALL_FIELDS.map((c) => cell(r[c])).join(',')));
     download('manuscripts.csv', lines.join('\n'), 'text/csv');
     toast('CSV downloaded');
   }
 
   function exportJson() {
     download('manuscripts.json', JSON.stringify(state.records, null, 2), 'application/json');
-    toast('JSON downloaded. Commit it to data/manuscripts.json to share.');
+    toast('JSON downloaded');
+  }
+
+  // Turns an imported list into changes against what is on screen now.
+  function replaceFromList(list) {
+    const current = state.records;
+    const ids = new Set(list.map((r) => r.id));
+    current.filter((r) => !ids.has(r.id)).forEach((r) => pushDelete(r.id));
+    list.forEach((r) => {
+      const old = current.find((x) => x.id === r.id);
+      if (!old) {
+        pushAdd({ ...r });
+        return;
+      }
+      const changed = {};
+      ALL_FIELDS.forEach((k) => {
+        if ((r[k] ?? '') !== (old[k] ?? '')) changed[k] = r[k];
+      });
+      if (Object.keys(changed).length) pushUpdate(r.id, changed);
+    });
   }
 
   async function importJson(file) {
     try {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data)) throw new Error('the file must contain a JSON array of records');
-      if (!confirm(`Replace the ${state.records.length} current records with the ${data.length} in this file?`)) return;
-      state.records = data.map((r, i) => ({ id: `i${i}${Date.now().toString(36)}`, ...r }));
-      persist();
-      toast(`Imported ${data.length} records`);
+      if (!confirm(`Apply the ${data.length} records in this file? Records missing from it are marked for deletion until you save.`)) return;
+      replaceFromList(data.map((r, i) => ({ id: `i${Date.now().toString(36)}${i}`, ...r })));
+      recompute();
       renderAll();
+      toast('Imported. Click "Save to GitHub" to publish.');
     } catch (err) {
       toast(`Import failed: ${err.message}`);
     }
@@ -439,7 +632,7 @@
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 3600);
   }
 
   // ---------- events ----------
@@ -473,11 +666,11 @@
         openForm(state.records.find((r) => r.id === edit.dataset.edit));
       } else if (del) {
         const rec = state.records.find((r) => r.id === del.dataset.del);
-        if (rec && confirm(`Delete No. ${rec.no}: ${rec.title}?`)) {
-          state.records = state.records.filter((r) => r.id !== rec.id);
-          persist();
-          toast(`Deleted No. ${rec.no}`);
+        if (rec && confirm(`Delete No. ${rec.no}: ${rec.title}? It is removed on the next "Save to GitHub".`)) {
+          pushDelete(rec.id);
+          recompute();
           renderAll();
+          toast(`Deleted No. ${rec.no} in this browser`);
         }
       }
     };
@@ -490,19 +683,33 @@
     $('#btnCancel').addEventListener('click', () => $('#dlg').close());
     $('#form').addEventListener('submit', onSave);
 
+    $('#btnSave').addEventListener('click', saveToGitHub);
+    $('#btnDiscard').addEventListener('click', () => {
+      if (!confirm(`Discard ${state.ops.length} unsaved change(s)?`)) return;
+      state.ops = [];
+      recompute();
+      renderAll();
+      toast('Unsaved changes discarded');
+    });
+    $('#btnRefresh').addEventListener('click', () => refreshFromGitHub());
+
+    $('#btnSettings').addEventListener('click', openSettings);
+    $('#btnSettingsCancel').addEventListener('click', () => $('#settings').close());
+    $('#btnSettingsClose').addEventListener('click', () => $('#settings').close());
+    $('#settingsForm').addEventListener('submit', onSettingsSave);
+    $('#btnForgetToken').addEventListener('click', () => {
+      saveSettings({ ...loadSettings(), token: '' });
+      $('#settings').close();
+      toast('Token removed from this browser');
+      renderSyncBar();
+    });
+
     $('#btnExportCsv').addEventListener('click', exportCsv);
     $('#btnExportJson').addEventListener('click', exportJson);
     $('#fileImport').addEventListener('change', (e) => {
       const file = e.target.files[0];
       e.target.value = '';
       if (file) importJson(file);
-    });
-    $('#btnReset').addEventListener('click', async () => {
-      if (!confirm('Discard edits made in this browser and reload data/manuscripts.json?')) return;
-      localStorage.removeItem(STORE_KEY);
-      await loadRecords();
-      toast('Reloaded repository data');
-      renderAll();
     });
   }
 
@@ -523,7 +730,14 @@
     }
     populateControls();
     bindEvents();
-    await loadRecords();
+    try {
+      state.ops = JSON.parse(localStorage.getItem(OPS_KEY) || '[]');
+    } catch (_) {
+      state.ops = [];
+    }
+    const remote = await readRemote(loadSettings());
+    state.base = remote.records;
+    recompute();
     renderAll();
   }
 

@@ -1,0 +1,60 @@
+name: Sync journal mail
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # every 6 hours, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: data-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Run unit tests
+        run: python -m unittest tests/test_sync_mail.py
+
+      - name: Sync mail into data/manuscripts.json
+        env:
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
+        run: python scripts/sync_mail.py
+
+      - name: Commit changes
+        id: commit
+        run: |
+          git config user.name "mail-sync-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/manuscripts.json
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No changes to commit."
+          else
+            git commit -m "Sync manuscripts from journal mail"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Redeploy the site
+        # Commits made with the built-in token do not trigger other workflows,
+        # so start the Pages deploy explicitly.
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main
